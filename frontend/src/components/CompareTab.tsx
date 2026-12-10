@@ -43,11 +43,11 @@ const QUERY_GROUPS = [
   {
     label: "Only GraphRAG finds it",
     color: "#818cf8",
-    desc: "Multi-hop — no single chunk has the full answer; needs graph traversal",
+    desc: "Cross-document multi-hop — the two entities never appear in the same chunk",
     questions: [
-      "How is Tesla connected to Microsoft?",
-      "How is Y Combinator connected to Microsoft?",
-      "How is SpaceX connected to ChatGPT?",
+      "What connects Palantir to ChatGPT?",
+      "How is LinkedIn connected to Grok?",
+      "How is AlphaFold connected to GitHub Copilot?",
     ],
   },
 ];
