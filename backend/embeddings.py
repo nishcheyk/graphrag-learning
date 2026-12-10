@@ -27,8 +27,9 @@ _client: chromadb.ClientAPI | None = None
 def get_model() -> TextEmbedding:
     global _model
     if _model is None:
-        print(f"[embeddings] loading {EMBED_MODEL} …")
-        _model = TextEmbedding(model_name=EMBED_MODEL)
+        model_name = EMBED_MODEL if "/" in EMBED_MODEL else f"sentence-transformers/{EMBED_MODEL}"
+        print(f"[embeddings] loading {model_name} …")
+        _model = TextEmbedding(model_name=model_name)
         print("[embeddings] model ready")
     return _model
 

@@ -14,13 +14,13 @@ services:
       - key: GROQ_API_KEY
         sync: false          # set this manually in Render dashboard
       - key: GROQ_MODEL
-        value: llama3-8b-8192
+        value: allam-2-7b
       - key: EMBED_MODEL
-        value: all-MiniLM-L6-v2
+        value: sentence-transformers/all-MiniLM-L6-v2
       - key: CHROMA_PATH
         value: ./chroma_db
       - key: CORS_ORIGINS
-        value: https://graphrag-frontend.onrender.com
+        value: https://graphrag-frontend-64hm.onrender.com
       - key: PYTHON_VERSION
         value: "3.11.0"
 
@@ -33,7 +33,7 @@ services:
     staticPublishPath: dist
     envVars:
       - key: VITE_API_URL
-        value: https://graphrag-backend.onrender.com
+        value: https://graphrag-backend-m96o.onrender.com
     routes:
       - type: rewrite
         source: /*

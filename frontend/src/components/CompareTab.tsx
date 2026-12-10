@@ -45,9 +45,9 @@ const QUERY_GROUPS = [
     color: "#818cf8",
     desc: "Multi-hop — no single chunk has the full answer; needs graph traversal",
     questions: [
-      "How is PayPal connected to OpenAI?",
-      "Which company connects Mustafa Suleyman to Microsoft?",
-      "How are LinkedIn and OpenAI connected through the same person?",
+      "How is Tesla connected to Microsoft?",
+      "How is Y Combinator connected to Microsoft?",
+      "How is SpaceX connected to ChatGPT?",
     ],
   },
 ];

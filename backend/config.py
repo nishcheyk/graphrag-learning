@@ -28,7 +28,7 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
 
 # Groq (cloud, free tier — get key at console.groq.com)
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-GROQ_MODEL   = os.getenv("GROQ_MODEL",   "llama3-8b-8192")
+GROQ_MODEL   = os.getenv("GROQ_MODEL",   "qwen/qwen3.8-27b")
 
 if LLM_PROVIDER == "groq" and not GROQ_API_KEY:
     raise ValueError(
@@ -47,6 +47,18 @@ _raw = os.getenv("CORS_ORIGINS", "http://localhost:5173")
 CORS_ORIGINS = [o.strip() for o in _raw.split(",") if o.strip()]
 if not CORS_ORIGINS:
     raise ValueError("CORS_ORIGINS must have at least one value")
+
+# ── Graph backend ─────────────────────────────────────────────────────────────
+GRAPH_BACKEND  = os.getenv("GRAPH_BACKEND", "networkx").lower()   # "networkx" | "neo4j"
+NEO4J_URI      = os.getenv("NEO4J_URI", "")
+NEO4J_USERNAME = os.getenv("NEO4J_USERNAME", "neo4j")
+NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "")
+
+if GRAPH_BACKEND == "neo4j" and (not NEO4J_URI or not NEO4J_PASSWORD):
+    raise ValueError(
+        "GRAPH_BACKEND=neo4j but NEO4J_URI or NEO4J_PASSWORD is not set. "
+        "Create a free AuraDB at https://console.neo4j.io and add credentials to .env"
+    )
 
 # ── Server ────────────────────────────────────────────────────────────────────
 PORT = int(os.getenv("PORT", "8000"))

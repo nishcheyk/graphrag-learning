@@ -28,7 +28,13 @@ from documents import DOCUMENTS
 from vector_rag import VectorRAG
 from rerank_rag import RerankRAG
 from graph_rag import build_graph, graph_to_json, query_graph
-from config import CORS_ORIGINS
+from neo4j_graph import (
+    build_neo4j_graph,
+    neo4j_graph_counts,
+    neo4j_graph_to_json,
+    query_neo4j_graph,
+)
+from config import CORS_ORIGINS, GRAPH_BACKEND
 
 app = FastAPI(title="GraphRAG API", version="1.0")
 
@@ -54,8 +60,21 @@ _status = {
 
 
 def _load_from_disk():
-    """Load a previously built graph on startup so you don't have to rebuild."""
+    """Load previously built graph (NetworkX pickle or Neo4j AuraDB) on startup."""
     global _graph, _vector_rag, _rerank_rag
+    if GRAPH_BACKEND == "neo4j":
+        try:
+            counts = neo4j_graph_counts()
+            if counts["nodes"] > 0:
+                _graph = True  # sentinel indicating Neo4j has a built graph
+                _vector_rag = VectorRAG(DOCUMENTS)
+                _rerank_rag = RerankRAG(DOCUMENTS)
+                _status["state"] = "ready"
+                _status["done"] = len(DOCUMENTS)
+        except Exception as e:
+            print(f"Neo4j startup check skipped: {e}")
+        return
+
     if GRAPH_FILE.exists():
         with open(GRAPH_FILE, "rb") as f:
             _graph = pickle.load(f)
@@ -77,6 +96,12 @@ def get_docs():
 # ── graph status ───────────────────────────────────────────────────────────────
 @app.get("/api/graph/status")
 def get_status():
+    if GRAPH_BACKEND == "neo4j":
+        try:
+            counts = neo4j_graph_counts()
+            return {**_status, **counts}
+        except Exception:
+            return {**_status, "nodes": 0, "edges": 0}
     return {
         **_status,
         "nodes": _graph.number_of_nodes() if _graph else 0,
@@ -86,6 +111,11 @@ def get_status():
 
 @app.get("/api/graph")
 def get_graph():
+    if GRAPH_BACKEND == "neo4j":
+        counts = neo4j_graph_counts()
+        if counts["nodes"] == 0:
+            raise HTTPException(status_code=404, detail="Graph not built yet.")
+        return neo4j_graph_to_json()
     if _graph is None:
         raise HTTPException(status_code=404, detail="Graph not built yet.")
     return graph_to_json(_graph)
@@ -112,10 +142,16 @@ async def build_graph_endpoint():
             loop.call_soon_threadsafe(queue.put_nowait, {"idx": idx, "title": title})
 
         async def run_build():
-            g = await loop.run_in_executor(
-                None, lambda: build_graph(DOCUMENTS, progress_callback)
-            )
-            queue.put_nowait({"finished": True, "graph": g})
+            if GRAPH_BACKEND == "neo4j":
+                counts = await loop.run_in_executor(
+                    None, lambda: build_neo4j_graph(DOCUMENTS, progress_callback)
+                )
+                queue.put_nowait({"finished": True, "graph": True, "counts": counts})
+            else:
+                g = await loop.run_in_executor(
+                    None, lambda: build_graph(DOCUMENTS, progress_callback)
+                )
+                queue.put_nowait({"finished": True, "graph": g})
 
         asyncio.create_task(run_build())
 
@@ -126,11 +162,15 @@ async def build_graph_endpoint():
                 _graph = msg["graph"]
                 _vector_rag = VectorRAG(DOCUMENTS)
                 _rerank_rag = RerankRAG(DOCUMENTS)
-                with open(GRAPH_FILE, "wb") as f:
-                    pickle.dump(_graph, f)
+                if GRAPH_BACKEND != "neo4j":
+                    with open(GRAPH_FILE, "wb") as f:
+                        pickle.dump(_graph, f)
+                    nodes = _graph.number_of_nodes()
+                    edges = _graph.number_of_edges()
+                else:
+                    nodes = msg["counts"]["nodes"]
+                    edges = msg["counts"]["edges"]
                 _status.update({"state": "ready", "done": total})
-                nodes = _graph.number_of_nodes()
-                edges = _graph.number_of_edges()
                 yield f'data: {{"type":"done","nodes":{nodes},"edges":{edges}}}\n\n'
                 break
             else:
@@ -159,9 +199,14 @@ def compare_methods(req: QueryRequest):
             status_code=400,
             detail="Graph not built yet. GET /api/graph/build first.",
         )
+    graph_result = (
+        query_neo4j_graph(req.query, hops=req.hops)
+        if GRAPH_BACKEND == "neo4j"
+        else query_graph(_graph, req.query, hops=req.hops)
+    )
     return {
         "query": req.query,
         "vector": _vector_rag.answer(req.query),
         "rerank": _rerank_rag.answer(req.query),
-        "graph":  query_graph(_graph, req.query, hops=req.hops),
+        "graph":  graph_result,
     }
