@@ -41,8 +41,14 @@ class VectorRAG:
 
         context = "\n\n".join(f"[{c['source']}]\n{c['text']}" for c in retrieved)
         answer = call_llm(
-            f"Answer using ONLY the text chunks below. Be specific and concise.\n\n"
-            f"{context}\n\nQuestion: {query}"
+            f"You are a retrieval system. Answer the question using ONLY the text chunks below.\n"
+            f"STRICT RULES:\n"
+            f"- Do NOT use any knowledge from your training data.\n"
+            f"- Do NOT infer or guess connections that are not explicitly stated in the chunks.\n"
+            f"- If the chunks do not contain enough information to answer, reply exactly: "
+            f"\"The retrieved documents do not contain enough information to answer this question.\"\n\n"
+            f"TEXT CHUNKS:\n{context}\n\n"
+            f"Question: {query}"
         )
 
         return {

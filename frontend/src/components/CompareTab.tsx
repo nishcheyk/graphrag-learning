@@ -47,7 +47,7 @@ const QUERY_GROUPS = [
     questions: [
       "What connects Palantir to ChatGPT?",
       "How is LinkedIn connected to Grok?",
-      "How is AlphaFold connected to GitHub Copilot?",
+      "How is AlphaFold connected to Palantir?",
     ],
   },
 ];
