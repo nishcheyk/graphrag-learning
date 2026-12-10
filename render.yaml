@@ -8,10 +8,6 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
     plan: free
-    disk:
-      name: chroma-db
-      mountPath: /app/chroma_db
-      sizeGB: 1
     envVars:
       - key: LLM_PROVIDER
         value: groq
@@ -22,15 +18,16 @@ services:
       - key: EMBED_MODEL
         value: all-MiniLM-L6-v2
       - key: CHROMA_PATH
-        value: /app/chroma_db
+        value: ./chroma_db
       - key: CORS_ORIGINS
         value: https://graphrag-frontend.onrender.com
       - key: PYTHON_VERSION
         value: "3.11.0"
 
   # ── Frontend — React static site ────────────────────────────────────────────
-  - type: static
+  - type: web
     name: graphrag-frontend
+    runtime: static
     rootDir: frontend
     buildCommand: npm install && npm run build
     staticPublishPath: dist
