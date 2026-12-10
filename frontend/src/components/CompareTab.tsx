@@ -85,13 +85,16 @@ export default function CompareTab({ onQuery, loading, result, error, query, onQ
             onChange={e => onQueryChange(e.target.value)}
             onKeyDown={e => e.key === "Enter" && query.trim() && onQuery(query, hops)}
           />
-          <select className="vp-select" value={hops} onChange={e => setHops(+e.target.value)} title="GraphRAG traversal depth">
-            <option value={1}>1 hop</option>
-            <option value={2}>2 hops</option>
-            <option value={3}>3 hops</option>
-            <option value={4}>4 hops</option>
-            <option value={5}>5 hops</option>
-          </select>
+          <div className="hops-group" title="GraphRAG traversal depth">
+            <span className="hops-label">Hops</span>
+            {[2, 3, 4, 5].map(h => (
+              <button
+                key={h}
+                className={`hops-btn${hops === h ? " hops-btn--active" : ""}`}
+                onClick={() => setHops(h)}
+              >{h}</button>
+            ))}
+          </div>
           <button className="vp-btn" disabled={loading || !query.trim()} onClick={() => onQuery(query, hops)}>
             {loading ? <><span className="vp-spinner" /> Running…</> : "Compare"}
           </button>
