@@ -1,0 +1,43 @@
+services:
+
+  # ── Backend — FastAPI ────────────────────────────────────────────────────────
+  - type: web
+    name: graphrag-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    plan: free
+    disk:
+      name: chroma-db
+      mountPath: /app/chroma_db
+      sizeGB: 1
+    envVars:
+      - key: LLM_PROVIDER
+        value: groq
+      - key: GROQ_API_KEY
+        sync: false          # set this manually in Render dashboard
+      - key: GROQ_MODEL
+        value: llama3-8b-8192
+      - key: EMBED_MODEL
+        value: all-MiniLM-L6-v2
+      - key: CHROMA_PATH
+        value: /app/chroma_db
+      - key: CORS_ORIGINS
+        value: https://graphrag-frontend.onrender.com
+      - key: PYTHON_VERSION
+        value: "3.11.0"
+
+  # ── Frontend — React static site ────────────────────────────────────────────
+  - type: static
+    name: graphrag-frontend
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_URL
+        value: https://graphrag-backend.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html   # SPA — all routes serve index.html

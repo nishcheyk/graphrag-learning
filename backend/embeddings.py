@@ -1,0 +1,125 @@
+"""
+Real semantic embeddings + ChromaDB vector store.
+
+Production upgrade from bag-of-words TF-IDF:
+  - sentence-transformers: encodes text as dense 384-dim vectors
+    (all-MiniLM-L6-v2: fast, 80MB, runs fully local, no API key)
+  - ChromaDB: persistent vector store with cosine similarity search
+    (embedded — no separate server, just a local folder)
+
+Why this matters vs TF-IDF:
+  TF-IDF: "PayPal" vs "electronic payment platform" → score = 0 (no word overlap)
+  MiniLM:  same pair → score ~0.72 (understands they mean the same thing)
+"""
+
+from __future__ import annotations
+from pathlib import Path
+import chromadb
+from chromadb.config import Settings
+from sentence_transformers import SentenceTransformer
+from config import EMBED_MODEL, CHROMA_PATH
+
+# Singleton — load model once, reuse across requests
+_model: SentenceTransformer | None = None
+_client: chromadb.ClientAPI | None = None
+
+
+def get_model() -> SentenceTransformer:
+    global _model
+    if _model is None:
+        print(f"[embeddings] loading {EMBED_MODEL} …")
+        _model = SentenceTransformer(EMBED_MODEL)
+        print("[embeddings] model ready")
+    return _model
+
+
+def get_chroma() -> chromadb.ClientAPI:
+    global _client
+    if _client is None:
+        Path(CHROMA_PATH).mkdir(parents=True, exist_ok=True)
+        _client = chromadb.PersistentClient(
+            path=CHROMA_PATH,
+            settings=Settings(anonymized_telemetry=False),
+        )
+    return _client
+
+
+def embed(texts: list[str]) -> list[list[float]]:
+    """Return L2-normalised embeddings for a list of texts."""
+    model = get_model()
+    vecs = model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+    return vecs.tolist()
+
+
+def make_chunks(documents: list[dict], chunk_size: int = 3) -> list[dict]:
+    chunks = []
+    for doc in documents:
+        sentences = [s.strip() for s in doc["text"].split(".") if s.strip()]
+        for i in range(0, len(sentences), chunk_size):
+            text = ". ".join(sentences[i: i + chunk_size]) + "."
+            chunks.append({"id": f"{doc['id']}_c{i}", "text": text, "source": doc["title"]})
+    return chunks
+
+
+def build_collection(documents: list[dict], collection_name: str = "graphrag") -> chromadb.Collection:
+    """
+    Build (or rebuild) a ChromaDB collection from documents.
+    Chunks → embed → store with metadata.
+    """
+    client = get_chroma()
+
+    # drop + recreate so rebuilding is idempotent
+    try:
+        client.delete_collection(collection_name)
+    except Exception:
+        pass
+
+    collection = client.create_collection(
+        name=collection_name,
+        metadata={"hnsw:space": "cosine"},
+    )
+
+    chunks = make_chunks(documents)
+    texts  = [c["text"]   for c in chunks]
+    ids    = [c["id"]     for c in chunks]
+    metas  = [{"source": c["source"], "text": c["text"]} for c in chunks]
+    vecs   = embed(texts)
+
+    collection.add(documents=texts, embeddings=vecs, ids=ids, metadatas=metas)
+    print(f"[embeddings] indexed {len(chunks)} chunks into '{collection_name}'")
+    return collection
+
+
+def get_collection(collection_name: str = "graphrag") -> chromadb.Collection | None:
+    try:
+        return get_chroma().get_collection(collection_name)
+    except Exception:
+        return None
+
+
+def query_collection(
+    collection: chromadb.Collection,
+    query: str,
+    top_k: int = 6,
+) -> list[dict]:
+    """
+    Semantic search: embed query → cosine similarity → return top_k chunks.
+    Score is 1 - cosine_distance (higher = more similar).
+    """
+    q_vec = embed([query])[0]
+    results = collection.query(
+        query_embeddings=[q_vec],
+        n_results=top_k,
+        include=["documents", "metadatas", "distances"],
+    )
+    chunks = []
+    for i in range(len(results["ids"][0])):
+        dist  = results["distances"][0][i]   # cosine distance (0=identical, 2=opposite)
+        score = round(1.0 - dist, 4)         # convert to similarity
+        meta  = results["metadatas"][0][i]
+        chunks.append({
+            "source": meta["source"],
+            "text":   meta["text"],
+            "score":  score,
+        })
+    return chunks

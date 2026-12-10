@@ -1,0 +1,52 @@
+version: "3.9"
+
+# Run from project root:
+#   docker compose -f docker/docker-compose.yml up --build
+#
+# First time only — pull the LLM model:
+#   docker compose -f docker/docker-compose.yml exec ollama ollama pull llama3.2
+
+services:
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: graphrag_ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ../backend
+    container_name: graphrag_backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - chroma_data:/app/chroma_db
+      - graph_data:/app/graph_data
+    environment:
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: llama3.2
+      EMBED_MODEL: all-MiniLM-L6-v2
+      CHROMA_PATH: /app/chroma_db
+      CORS_ORIGINS: http://localhost,http://frontend
+    depends_on:
+      - ollama
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ../frontend
+    container_name: graphrag_frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  ollama_data:
+  chroma_data:
+  graph_data:
