@@ -443,7 +443,7 @@ def _global_search(G: nx.MultiDiGraph, query: str) -> dict:
     }
 
 
-def query_graph(G: nx.MultiDiGraph, query: str, hops: int = 3) -> dict:
+def query_graph(G: nx.MultiDiGraph, query: str, hops: int = 5) -> dict:
     """
     Full Optimized GraphRAG query pipeline (Local + Semantic + PPR + Hybrid + Global).
     Default hops raised 2→3 for deeper multi-hop reasoning coverage.

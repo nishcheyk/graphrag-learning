@@ -63,7 +63,7 @@ interface Props {
 }
 
 export default function CompareTab({ onQuery, loading, result, error, query, onQueryChange }: Props) {
-  const [hops, setHops] = useState(3);
+  const [hops, setHops] = useState(5);
 
   return (
     <div className="vp-wrap">
@@ -89,6 +89,8 @@ export default function CompareTab({ onQuery, loading, result, error, query, onQ
             <option value={1}>1 hop</option>
             <option value={2}>2 hops</option>
             <option value={3}>3 hops</option>
+            <option value={4}>4 hops</option>
+            <option value={5}>5 hops</option>
           </select>
           <button className="vp-btn" disabled={loading || !query.trim()} onClick={() => onQuery(query, hops)}>
             {loading ? <><span className="vp-spinner" /> Running…</> : "Compare"}
