@@ -63,7 +63,7 @@ interface Props {
 }
 
 export default function CompareTab({ onQuery, loading, result, error, query, onQueryChange }: Props) {
-  const [hops, setHops] = useState(2);
+  const [hops, setHops] = useState(3);
 
   return (
     <div className="vp-wrap">
