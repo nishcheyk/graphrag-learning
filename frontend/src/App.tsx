@@ -49,7 +49,7 @@ export default function App() {
       setGraph(g);
       setTab("graph");
     } catch {
-      setError("Build failed — is Ollama running? Run: ollama serve");
+      setError("Build failed — check the backend is running and LLM_PROVIDER is set correctly in .env");
     } finally {
       setBuilding(false);
     }
@@ -62,7 +62,10 @@ export default function App() {
     } catch (e) {
       const msg = (e as Error).message;
       if (msg.includes("400")) setError("Build the graph first — go to Documents tab.");
-      else setError("Query failed — check that Ollama is running.");
+      else if (msg.includes("ollama") || msg.includes("11434")) setError("Query failed — Ollama is not running. Run: ollama serve");
+      else if (msg.includes("groq") || msg.includes("401")) setError("Query failed — invalid GROQ_API_KEY. Check your .env file.");
+      else if (msg.includes("429")) setError("Query failed — Groq rate limit hit. Wait a moment and retry.");
+      else setError(`Query failed — ${msg || "check the backend is running"}`);
     } finally {
       setLoading(false);
     }
