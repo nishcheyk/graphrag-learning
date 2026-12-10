@@ -8,6 +8,13 @@ Implements 5 production GraphRAG optimizations:
   3. Hybrid Source Grounding    — attaches source document text from traversed edges to stop hallucinations
   4. Community Summaries        — Louvain communities + summaries for Global Search ("main themes/trends")
   5. SHA-256 Extraction Caching — caches per-document LLM triples in graph_cache.json for instant rebuilds
+
+Performance optimizations over naive implementation:
+  - O(1) node name resolution via lowercase dict index (was O(n) scan)
+  - O(1) fuzzy entity matching via pre-built lowercase node map
+  - Undirected graph cached on G itself — built once per query session, not per sub-call
+  - Edge deduplication during traversal (set[tuple]) instead of post-traversal filter
+  - Node vector matrix kept as np.ndarray on G — no re-cast on every semantic search call
 """
 
 import hashlib
@@ -67,31 +74,40 @@ def extract_triples(doc: dict) -> dict:
     return parse_json_response(call_llm(prompt, max_tokens=2000, json_mode=True))
 
 
+def _get_node_index(G: nx.MultiDiGraph) -> dict[str, str]:
+    """
+    Lazy-build and cache a {lower_name: canonical_name} dict on G.
+    O(1) lookups vs O(n) scan on every call.
+    """
+    if "_node_index" not in G.graph:
+        G.graph["_node_index"] = {n.lower(): n for n in G.nodes()}
+    return G.graph["_node_index"]
+
+
 def _resolve_node_name(G: nx.MultiDiGraph, name: str) -> str:
-    """Case-insensitive lookup so 'openai' and 'OpenAI' merge into one node."""
+    """Case-insensitive O(1) lookup so 'openai' and 'OpenAI' merge into one node."""
     name_clean = name.strip()
     if G.has_node(name_clean):
         return name_clean
-    name_lower = name_clean.lower()
-    for existing in G.nodes():
-        if existing.lower() == name_lower:
-            return existing
-    return name_clean
+    return _get_node_index(G).get(name_clean.lower(), name_clean)
 
 
 def _build_node_embeddings(G: nx.MultiDiGraph) -> None:
-    """Precompute L2-normalized embeddings for every node (name + description)."""
+    """
+    Precompute L2-normalized embeddings for every node (name + description).
+    Stores vectors as a single np.ndarray for zero-copy reuse in semantic search.
+    """
     nodes = list(G.nodes())
     if not nodes:
         G.graph["node_names"] = []
-        G.graph["node_vectors"] = []
+        G.graph["node_matrix"] = np.empty((0, 0), dtype=np.float32)
         return
     texts = [
         f"{n}: {G.nodes[n].get('description', '')}" if G.nodes[n].get("description") else n
         for n in nodes
     ]
     G.graph["node_names"] = nodes
-    G.graph["node_vectors"] = embed(texts)
+    G.graph["node_matrix"] = np.array(embed(texts), dtype=np.float32)
 
 
 def _build_communities(G: nx.MultiDiGraph) -> None:
@@ -155,6 +171,9 @@ def build_graph(documents: list[dict], on_progress=None) -> nx.MultiDiGraph:
             ent_desc = ent.get("description", "")
             if not G.has_node(name):
                 G.add_node(name, type=ent_type, description=ent_desc)
+                # Keep index in sync so subsequent _resolve_node_name calls see the new node
+                if "_node_index" in G.graph:
+                    G.graph["_node_index"][name.lower()] = name
             else:
                 if G.nodes[name].get("type") == "UNKNOWN" and ent_type != "UNKNOWN":
                     G.nodes[name]["type"] = ent_type
@@ -204,22 +223,36 @@ def graph_to_json(G: nx.MultiDiGraph) -> dict:
 def _extract_query_entities(G: nx.MultiDiGraph, query: str) -> list[str]:
     """
     Fast path: match known graph nodes directly in the query (0 LLM tokens).
-    Fallback to LLM extraction only if no graph node appears directly.
+    Collects ALL node matches (not just first hit) so multi-entity queries like
+    "How is Tesla connected to Microsoft?" seed both endpoints immediately.
+    Fallback to LLM extraction only when no node appears in the query at all.
     """
     q_lower = query.lower()
-    direct_hits = [
-        node for node in G.nodes()
-        if len(node) > 2 and node.lower() in q_lower
-    ]
-    if direct_hits:
-        return sorted(direct_hits, key=len, reverse=True)
+    # Collect every node whose name appears in the query; sort longest-first
+    # so "Sam Altman" beats "Sam" on a substring conflict.
+    direct_hits = sorted(
+        [node for node in G.nodes() if len(node) > 2 and node.lower() in q_lower],
+        key=len,
+        reverse=True,
+    )
+    # Deduplicate: skip a node that is a substring of an already-matched longer name
+    seen_q: set[str] = set()
+    deduped: list[str] = []
+    for node in direct_hits:
+        n_lower = node.lower()
+        if not any(n_lower in already for already in seen_q):
+            deduped.append(node)
+            seen_q.add(n_lower)
+    if deduped:
+        return deduped
 
     try:
         result = parse_json_response(
             call_llm(
                 f"List the named entities in this question as a JSON array of strings only.\n"
+                f"Include organizations, people, and products.\n"
                 f"Question: {query}",
-                max_tokens=100,
+                max_tokens=120,
             )
         )
         return result if isinstance(result, list) else []
@@ -227,60 +260,99 @@ def _extract_query_entities(G: nx.MultiDiGraph, query: str) -> list[str]:
         return [w.strip('",[]?') for w in query.split() if len(w) > 3]
 
 
-def _semantic_seed_nodes(G: nx.MultiDiGraph, query: str, top_k: int = 3, threshold: float = 0.40) -> list[str]:
-    """Find seed nodes by cosine similarity against precomputed node embeddings."""
+def _get_undirected(G: nx.MultiDiGraph) -> nx.Graph:
+    """
+    Lazy-build and cache the undirected projection of G.
+    Avoids rebuilding it on every PPR + path call during the same query.
+    Invalidated by clearing G.graph["_undirected"].
+    """
+    if "_undirected" not in G.graph:
+        G.graph["_undirected"] = G.to_undirected()
+    return G.graph["_undirected"]
+
+
+def _semantic_seed_nodes(G: nx.MultiDiGraph, query: str, top_k: int = 5, threshold: float = 0.35) -> list[str]:
+    """
+    Find seed nodes by cosine similarity against the pre-built node matrix.
+    Uses the stored np.ndarray directly — no re-cast on every call.
+    top_k raised to 5, threshold lowered to 0.35 for better recall on indirect queries.
+    """
     names = G.graph.get("node_names")
-    vectors = G.graph.get("node_vectors")
-    if not names or not vectors:
+    mat: np.ndarray | None = G.graph.get("node_matrix")
+    if not names or mat is None or mat.size == 0:
         return []
     q_vec = np.array(embed([query])[0], dtype=np.float32)
-    mat = np.array(vectors, dtype=np.float32)
-    scores = mat @ q_vec  # vectors are L2-normalized
+    scores = mat @ q_vec  # already L2-normalized
     top_indices = np.argsort(scores)[::-1][:top_k]
     return [names[idx] for idx in top_indices if float(scores[idx]) >= threshold]
 
 
 def _fuzzy_match_nodes(G: nx.MultiDiGraph, entity_names: list[str]) -> list[str]:
-    """Match entity names from the query to actual nodes in the graph."""
-    matched = []
+    """
+    Match entity names from the query to actual nodes in the graph.
+    Uses the O(1) lowercase index instead of an O(n) per-name scan.
+    """
+    index = _get_node_index(G)
+    matched: list[str] = []
+    seen: set[str] = set()
     for name in entity_names:
         name_lower = name.lower()
-        for node in G.nodes():
-            if name_lower in node.lower() or node.lower() in name_lower:
-                if node not in matched:
-                    matched.append(node)
+        # Exact lowercase hit
+        if name_lower in index:
+            node = index[name_lower]
+            if node not in seen:
+                matched.append(node)
+                seen.add(node)
+            continue
+        # Substring fallback: query token inside node name or vice-versa
+        for lower_key, canonical in index.items():
+            if name_lower in lower_key or lower_key in name_lower:
+                if canonical not in seen:
+                    matched.append(canonical)
+                    seen.add(canonical)
                 break
     return matched
 
 
 def _multi_hop_traverse(G: nx.MultiDiGraph, seed_nodes: list[str], hops: int) -> tuple[set, list]:
-    """Walk `hops` steps from seed_nodes in BOTH directions."""
-    visited = set(seed_nodes)
-    frontier = set(seed_nodes)
-    edge_list = []
+    """
+    Walk `hops` steps from seed_nodes in BOTH directions.
+    Deduplicates edges during traversal with a seen-key set so the caller
+    receives a clean list without a second pass.
+    """
+    visited: set[str] = set(seed_nodes)
+    frontier: set[str] = set(seed_nodes)
+    edge_list: list[dict] = []
+    seen_keys: set[tuple] = set()
 
     for _ in range(hops):
-        next_frontier: set = set()
+        next_frontier: set[str] = set()
         for node in frontier:
             for neighbor in G.successors(node):
                 for data in G[node][neighbor].values():
-                    edge_list.append({
-                        "source": node,
-                        "target": neighbor,
-                        "relation": data.get("relation", ""),
-                        "doc_id": data.get("doc_id", ""),
-                    })
+                    key = (node, data.get("relation", ""), neighbor)
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        edge_list.append({
+                            "source": node,
+                            "target": neighbor,
+                            "relation": data.get("relation", ""),
+                            "doc_id": data.get("doc_id", ""),
+                        })
                 if neighbor not in visited:
                     next_frontier.add(neighbor)
                     visited.add(neighbor)
             for neighbor in G.predecessors(node):
                 for data in G[neighbor][node].values():
-                    edge_list.append({
-                        "source": neighbor,
-                        "target": node,
-                        "relation": data.get("relation", ""),
-                        "doc_id": data.get("doc_id", ""),
-                    })
+                    key = (neighbor, data.get("relation", ""), node)
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        edge_list.append({
+                            "source": neighbor,
+                            "target": node,
+                            "relation": data.get("relation", ""),
+                            "doc_id": data.get("doc_id", ""),
+                        })
                 if neighbor not in visited:
                     next_frontier.add(neighbor)
                     visited.add(neighbor)
@@ -289,11 +361,15 @@ def _multi_hop_traverse(G: nx.MultiDiGraph, seed_nodes: list[str], hops: int) ->
     return visited, edge_list
 
 
-def _rank_edges_ppr(G: nx.MultiDiGraph, seed_nodes: list[str], edges: list[dict], limit: int = 25) -> list[dict]:
-    """Prune hub noise by ranking traversed edges with Personalized PageRank."""
+def _rank_edges_ppr(G: nx.MultiDiGraph, seed_nodes: list[str], edges: list[dict], limit: int = 35) -> list[dict]:
+    """
+    Prune hub noise by ranking traversed edges with Personalized PageRank.
+    Reuses the cached undirected graph instead of rebuilding it.
+    limit raised to 35 for richer context in multi-hop queries.
+    """
     if len(edges) <= limit:
         return edges
-    undirected = G.to_undirected()
+    undirected = _get_undirected(G)
     pers = {n: 1.0 / len(seed_nodes) for n in seed_nodes if n in undirected}
     if not pers:
         return edges[:limit]
@@ -310,7 +386,7 @@ def _connecting_paths(G: nx.MultiDiGraph, seed_nodes: list[str], max_hops: int) 
     """Find shortest paths between pairs of seed nodes and collect their doc_ids."""
     if len(seed_nodes) < 2:
         return [], set()
-    undirected = G.to_undirected()
+    undirected = _get_undirected(G)  # reuse cached copy
     paths_text: list[str] = []
     bridge_doc_ids: set[str] = set()
     for i in range(len(seed_nodes)):
@@ -367,10 +443,18 @@ def _global_search(G: nx.MultiDiGraph, query: str) -> dict:
     }
 
 
-def query_graph(G: nx.MultiDiGraph, query: str, hops: int = 2) -> dict:
-    """Full Optimized GraphRAG query pipeline (Local + Semantic + PPR + Hybrid + Global)."""
+def query_graph(G: nx.MultiDiGraph, query: str, hops: int = 3) -> dict:
+    """
+    Full Optimized GraphRAG query pipeline (Local + Semantic + PPR + Hybrid + Global).
+    Default hops raised 2→3 for deeper multi-hop reasoning coverage.
+    Undirected cache is cleared at the start of each query so PPR and path
+    helpers always see a consistent snapshot.
+    """
     if not isinstance(G, nx.MultiDiGraph):
         G = nx.MultiDiGraph(G)
+
+    # Clear per-query undirected cache (built fresh once, shared within this query)
+    G.graph.pop("_undirected", None)
 
     # Global Search shortcut for broad thematic questions
     q_lower = query.lower()
@@ -381,26 +465,22 @@ def query_graph(G: nx.MultiDiGraph, query: str, hops: int = 2) -> dict:
     query_entities = _extract_query_entities(G, query)
     seed_nodes = _fuzzy_match_nodes(G, query_entities)
 
-    if len(seed_nodes) < 2:
-        for s_node in _semantic_seed_nodes(G, query, top_k=3):
-            if s_node not in seed_nodes:
-                seed_nodes.append(s_node)
+    # Always augment with semantic seeds (not only when < 2) so indirect queries
+    # get richer starting points; dedup with seen set for O(1) check
+    seen_seeds: set[str] = set(seed_nodes)
+    for s_node in _semantic_seed_nodes(G, query, top_k=5):
+        if s_node not in seen_seeds:
+            seed_nodes.append(s_node)
+            seen_seeds.add(s_node)
 
     if not seed_nodes:
         return _global_search(G, query)
 
     # Step 2 — multi-hop traversal + Personalized PageRank pruning
-    visited, raw_edges = _multi_hop_traverse(G, seed_nodes, hops)
+    # _multi_hop_traverse now returns pre-deduplicated edges
+    visited, unique_edges = _multi_hop_traverse(G, seed_nodes, hops)
 
-    seen_edges: set = set()
-    unique_edges = []
-    for e in raw_edges:
-        key = (e["source"], e["relation"], e["target"])
-        if key not in seen_edges:
-            seen_edges.add(key)
-            unique_edges.append(e)
-
-    pruned_edges = _rank_edges_ppr(G, seed_nodes, unique_edges, limit=25)
+    pruned_edges = _rank_edges_ppr(G, seed_nodes, unique_edges, limit=35)
     pruned_nodes = set(seed_nodes)
     for e in pruned_edges:
         pruned_nodes.add(e["source"])
@@ -413,7 +493,7 @@ def query_graph(G: nx.MultiDiGraph, query: str, hops: int = 2) -> dict:
         did = e.get("doc_id")
         if did and did not in evidence_doc_ids:
             evidence_doc_ids.append(did)
-    evidence_doc_ids = evidence_doc_ids[:3]
+    evidence_doc_ids = evidence_doc_ids[:5]  # raised 3→5 for richer source grounding
 
     bridge_block = (
         "DIRECT CONNECTING PATHS:\n" + "\n".join(f"  {p}" for p in bridges) + "\n\n"
@@ -444,15 +524,26 @@ def query_graph(G: nx.MultiDiGraph, query: str, hops: int = 2) -> dict:
     )
 
     # Step 4 — LLM answers strictly from graph paths + source evidence
+    # Detect "connection" queries to give a path-focused instruction
+    is_connection_query = any(
+        t in query.lower()
+        for t in ("connected", "connection", "relate", "link", "between", "how is", "path")
+    )
+    path_instruction = (
+        "- If the question asks HOW two things are connected, trace the SHORTEST path "
+        "from the first entity to the second using the graph edges above and write it "
+        "as: A → [REL] → B → [REL] → C. Every step must come from the edges above.\n"
+        if is_connection_query else ""
+    )
     answer = call_llm(
         f"{context}\n\n"
         f"Question: {query}\n\n"
         f"Instructions:\n"
         f"- Answer strictly using ONLY the graph paths and source evidence above.\n"
-        f"- Focus on the direct connection between the entities asked about.\n"
-        f"- State the connection path clearly using arrow format: A → B → C.\n"
-        f"- Be concise: 2-3 sentences max.",
-        max_tokens=300,
+        f"{path_instruction}"
+        f"- Do NOT mention entities or facts that do not appear in the graph paths or source evidence.\n"
+        f"- Be concise: 2-4 sentences max.",
+        max_tokens=350,
     )
 
     subgraph_nodes = [
@@ -466,7 +557,7 @@ def query_graph(G: nx.MultiDiGraph, query: str, hops: int = 2) -> dict:
 
     steps = [
         {"label": "1. Seed entities (exact + semantic)", "detail": str(seed_nodes)},
-        {"label": f"2. Traverse {hops} hops + PPR prune", "detail": f"Kept top {len(clean_edges)}/{len(unique_edges)} edges across {len(pruned_nodes)} entities"},
+        {"label": f"2. Traverse {hops} hops + PPR prune (limit 35)", "detail": f"Kept top {len(clean_edges)}/{len(unique_edges)} edges across {len(pruned_nodes)} entities"},
         {"label": "3. Shortest-path + source grounding", "detail": f"{len(bridges)} direct paths · {len(evidence_doc_ids)} source docs"},
         {"label": "4. LLM answers from hybrid context",  "detail": "Graph paths + verified source text"},
     ]
