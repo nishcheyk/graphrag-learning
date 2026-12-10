@@ -62,13 +62,17 @@ def extract_triples(doc: dict) -> dict:
     Uses JSON mode to guarantee valid structured output.
     """
     prompt = (
-        f"Extract the key entities and relationships from this text. Return JSON only, no explanation.\n\n"
+        f"Extract ALL entities and ALL relationships from this text.\n\n"
         f"Text: {doc['text']}\n\n"
-        f"Return exactly this structure:\n"
+        f"Return ONLY this JSON structure — no explanation, no markdown:\n"
         f'{{"entities": [{{"name": "...", "type": "PERSON|COMPANY|PRODUCT|CONCEPT|PLACE", "description": "short 5-8 word summary"}}],'
         f'"relationships": [{{"source": "entity1", "relation": "VERB", "target": "entity2"}}]}}\n\n'
-        f"Use consistent canonical names (e.g. 'Elon Musk', not 'Musk').\n"
-        f"Use relation verbs: FOUNDED, CO_FOUNDED, INVESTED_IN, ACQUIRED, WORKED_AT, CEO_OF, DEVELOPED, LEFT\n"
+        f"RULES:\n"
+        f"- The 'relationships' array is MANDATORY. Never omit it. If you found entities, you must also find relationships between them.\n"
+        f"- Extract EVERY relationship stated in the text, including co-founding, investing, working at, acquiring, leaving.\n"
+        f"- Use consistent canonical names (e.g. 'Elon Musk', not 'Musk', 'Palantir Technologies' not 'Palantir').\n"
+        f"- Use relation verbs: FOUNDED, CO_FOUNDED, INVESTED_IN, ACQUIRED, WORKED_AT, CEO_OF, DEVELOPED, LEFT, PARTNER_OF\n"
+        f"- Each source and target must be an entity name from the entities list.\n"
         f"Return ONLY valid JSON."
     )
     return parse_json_response(call_llm(prompt, max_tokens=2000, json_mode=True))
