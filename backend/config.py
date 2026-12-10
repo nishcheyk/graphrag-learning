@@ -37,7 +37,7 @@ if LLM_PROVIDER == "groq" and not GROQ_API_KEY:
     )
 
 # ── Embeddings ────────────────────────────────────────────────────────────────
-EMBED_MODEL = os.getenv("EMBED_MODEL", "all-MiniLM-L6-v2")
+EMBED_MODEL = os.getenv("EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
 
 # ── ChromaDB ──────────────────────────────────────────────────────────────────
 CHROMA_PATH = os.getenv("CHROMA_PATH", "./chroma_db")

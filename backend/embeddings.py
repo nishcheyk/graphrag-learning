@@ -2,8 +2,8 @@
 Real semantic embeddings + ChromaDB vector store.
 
 Production upgrade from bag-of-words TF-IDF:
-  - sentence-transformers: encodes text as dense 384-dim vectors
-    (all-MiniLM-L6-v2: fast, 80MB, runs fully local, no API key)
+  - fastembed: encodes text as dense 384-dim vectors via ONNX (no PyTorch)
+    (all-MiniLM-L6-v2: fast, ~30MB on disk, runs fully local, no API key)
   - ChromaDB: persistent vector store with cosine similarity search
     (embedded — no separate server, just a local folder)
 
@@ -16,19 +16,19 @@ from __future__ import annotations
 from pathlib import Path
 import chromadb
 from chromadb.config import Settings
-from sentence_transformers import SentenceTransformer
+from fastembed import TextEmbedding
 from config import EMBED_MODEL, CHROMA_PATH
 
 # Singleton — load model once, reuse across requests
-_model: SentenceTransformer | None = None
+_model: TextEmbedding | None = None
 _client: chromadb.ClientAPI | None = None
 
 
-def get_model() -> SentenceTransformer:
+def get_model() -> TextEmbedding:
     global _model
     if _model is None:
         print(f"[embeddings] loading {EMBED_MODEL} …")
-        _model = SentenceTransformer(EMBED_MODEL)
+        _model = TextEmbedding(model_name=EMBED_MODEL)
         print("[embeddings] model ready")
     return _model
 
@@ -47,8 +47,7 @@ def get_chroma() -> chromadb.ClientAPI:
 def embed(texts: list[str]) -> list[list[float]]:
     """Return L2-normalised embeddings for a list of texts."""
     model = get_model()
-    vecs = model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
-    return vecs.tolist()
+    return [vec.tolist() for vec in model.embed(texts)]
 
 
 def make_chunks(documents: list[dict], chunk_size: int = 3) -> list[dict]:
