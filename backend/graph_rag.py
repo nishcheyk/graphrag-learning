@@ -538,10 +538,13 @@ def query_graph(G: nx.MultiDiGraph, query: str, hops: int = 3) -> dict:
     answer = call_llm(
         f"{context}\n\n"
         f"Question: {query}\n\n"
-        f"Instructions:\n"
-        f"- Answer strictly using ONLY the graph paths and source evidence above.\n"
+        f"STRICT RULES:\n"
+        f"- Answer using ONLY the graph paths and source evidence above.\n"
+        f"- Do NOT use any knowledge from your training data.\n"
+        f"- Do NOT infer or guess connections that are not explicitly present in the graph edges or source text.\n"
+        f"- If the graph does not contain enough information to answer, reply exactly: "
+        f"\"The knowledge graph does not contain enough information to answer this question.\"\n"
         f"{path_instruction}"
-        f"- Do NOT mention entities or facts that do not appear in the graph paths or source evidence.\n"
         f"- Be concise: 2-4 sentences max.",
         max_tokens=350,
     )
