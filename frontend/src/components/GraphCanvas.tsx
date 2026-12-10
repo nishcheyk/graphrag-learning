@@ -16,8 +16,8 @@ interface Props {
 }
 
 const COLOR: Record<string, string> = {
-  PERSON: "#818cf8", CONCEPT: "#fb923c", AWARD: "#34d399",
-  INSTITUTION: "#38bdf8", PLACE: "#f472b6", UNKNOWN: "#64748b",
+  PERSON: "#818cf8", COMPANY: "#38bdf8", PRODUCT: "#34d399",
+  CONCEPT: "#fb923c", PLACE: "#f472b6", UNKNOWN: "#64748b",
 };
 
 export default function GraphCanvas({ nodes, edges, highlight = [], width = 820, height = 460 }: Props) {

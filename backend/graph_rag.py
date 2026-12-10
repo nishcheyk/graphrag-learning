@@ -46,9 +46,9 @@ def extract_triples(doc: dict) -> dict:
         f"Extract entities and relationships from this text. Return JSON only, no explanation.\n\n"
         f"Text: {doc['text']}\n\n"
         f"Return exactly this structure:\n"
-        f'{{"entities": [{{"name": "...", "type": "PERSON|CONCEPT|AWARD|INSTITUTION|PLACE", "description": "one sentence"}}],'
+        f'{{"entities": [{{"name": "...", "type": "PERSON|COMPANY|PRODUCT|CONCEPT|PLACE", "description": "one sentence"}}],'
         f'"relationships": [{{"source": "entity1", "relation": "VERB", "target": "entity2"}}]}}\n\n'
-        f"Use relation verbs: WON_PRIZE, COLLABORATED_WITH, MENTORED, DEVELOPED, BORN_IN, WORKED_AT, DISCOVERED\n"
+        f"Use relation verbs: FOUNDED, CO_FOUNDED, INVESTED_IN, ACQUIRED, WORKED_AT, CEO_OF, DEVELOPED, LEFT\n"
         f"Return ONLY valid JSON."
     )
     return parse_json_response(call_llm(prompt, max_tokens=1200))
