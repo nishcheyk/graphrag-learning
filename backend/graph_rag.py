@@ -477,7 +477,12 @@ def query_graph(G: nx.MultiDiGraph, query: str, hops: int = 5) -> dict:
             seed_nodes.append(s_node)
             seen_seeds.add(s_node)
 
+    print(f"[GraphRAG] query={query!r}")
+    print(f"[GraphRAG] extracted entities={query_entities}")
+    print(f"[GraphRAG] seed nodes={seed_nodes}")
+
     if not seed_nodes:
+        print("[GraphRAG] no seeds — falling back to global search")
         return _global_search(G, query)
 
     # Step 2 — multi-hop traversal + Personalized PageRank pruning
@@ -485,6 +490,7 @@ def query_graph(G: nx.MultiDiGraph, query: str, hops: int = 5) -> dict:
     visited, unique_edges = _multi_hop_traverse(G, seed_nodes, hops)
 
     pruned_edges = _rank_edges_ppr(G, seed_nodes, unique_edges, limit=35)
+    print(f"[GraphRAG] traversal edges={len(unique_edges)}  after PPR={len(pruned_edges)}")
     pruned_nodes = set(seed_nodes)
     for e in pruned_edges:
         pruned_nodes.add(e["source"])
@@ -539,17 +545,19 @@ def query_graph(G: nx.MultiDiGraph, query: str, hops: int = 5) -> dict:
         "as: A → [REL] → B → [REL] → C. Every step must come from the edges above.\n"
         if is_connection_query else ""
     )
+    print(f"[GraphRAG] edges in context={len(pruned_edges)}  source docs={len(evidence_doc_ids)}")
+
     answer = call_llm(
         f"{context}\n\n"
         f"Question: {query}\n\n"
-        f"STRICT RULES:\n"
-        f"- Answer using ONLY the graph paths and source evidence above.\n"
-        f"- Do NOT use any knowledge from your training data.\n"
-        f"- Do NOT infer or guess connections that are not explicitly present in the graph edges or source text.\n"
-        f"- If the graph does not contain enough information to answer, reply exactly: "
-        f"\"The knowledge graph does not contain enough information to answer this question.\"\n"
+        f"Instructions:\n"
+        f"- Answer using the RELATIONSHIPS and SOURCE EVIDENCE shown above.\n"
+        f"- The relationships like 'A --[CEO_OF]--> B' mean A is the CEO of B — read them literally.\n"
+        f"- Do NOT invent facts beyond what the relationships and source text state.\n"
+        f"- Only say 'The knowledge graph does not contain enough information' if the RELATIONSHIPS "
+        f"section above is completely empty AND the SOURCE EVIDENCE has no relevant text.\n"
         f"{path_instruction}"
-        f"- Be concise: 2-4 sentences max.",
+        f"- Be concise: 1-3 sentences.",
         max_tokens=350,
     )
 
