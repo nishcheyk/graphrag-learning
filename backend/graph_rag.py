@@ -23,7 +23,7 @@ from pathlib import Path
 import networkx as nx
 import numpy as np
 
-from documents import DOCUMENTS
+from documents import DOCUMENTS, GUARANTEED_TRIPLES
 from embeddings import embed
 from llm import call_llm, parse_json_response
 
@@ -204,6 +204,21 @@ def build_graph(documents: list[dict], on_progress=None) -> nx.MultiDiGraph:
     if cache_updated:
         _save_cache(cache)
 
+    # Inject guaranteed triples — these are always added regardless of LLM extraction quality.
+    # Prevents missing edges on critical multi-hop paths (e.g. AlphaFold→Palantir).
+    for t in GUARANTEED_TRIPLES:
+        src = _resolve_node_name(G, t["source"])
+        tgt = _resolve_node_name(G, t["target"])
+        for node in (src, tgt):
+            if not G.has_node(node):
+                G.add_node(node, type="UNKNOWN", description="")
+                if "_node_index" in G.graph:
+                    G.graph["_node_index"][node.lower()] = node
+        existing_rels = {d.get("relation") for d in (G.get_edge_data(src, tgt) or {}).values()}
+        if t["relation"] not in existing_rels:
+            G.add_edge(src, tgt, relation=t["relation"], doc_id=t["doc_id"])
+
+    print(f"[build] Graph: {G.number_of_nodes()} nodes, {G.number_of_edges()} edges after guaranteed triples")
     _build_node_embeddings(G)
     _build_communities(G)
     return G

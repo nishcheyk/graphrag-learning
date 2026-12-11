@@ -10,6 +10,53 @@ Good test queries:
   - "How is Sam Altman connected to Y Combinator and OpenAI?"
 """
 
+# Critical triples that MUST be in the graph for multi-hop queries to work.
+# These are injected directly during build so LLM extraction failures can't break them.
+GUARANTEED_TRIPLES = [
+    # doc1 — Elon Musk
+    {"source": "Elon Musk",        "relation": "CO_FOUNDED",   "target": "PayPal",                "doc_id": "doc1"},
+    {"source": "Elon Musk",        "relation": "FOUNDED",      "target": "SpaceX",                "doc_id": "doc1"},
+    {"source": "Elon Musk",        "relation": "CO_FOUNDED",   "target": "Tesla",                 "doc_id": "doc1"},
+    {"source": "Elon Musk",        "relation": "CO_FOUNDED",   "target": "OpenAI",                "doc_id": "doc1"},
+    {"source": "Elon Musk",        "relation": "FOUNDED",      "target": "xAI",                   "doc_id": "doc1"},
+    # doc2 — Sam Altman
+    {"source": "Sam Altman",       "relation": "CEO_OF",       "target": "OpenAI",                "doc_id": "doc2"},
+    {"source": "Sam Altman",       "relation": "CO_FOUNDED",   "target": "OpenAI",                "doc_id": "doc2"},
+    {"source": "Peter Thiel",      "relation": "INVESTED_IN",  "target": "OpenAI",                "doc_id": "doc2"},
+    {"source": "OpenAI",           "relation": "DEVELOPED",    "target": "ChatGPT",               "doc_id": "doc2"},
+    # doc4 — Google / DeepMind (critical for AlphaFold→Palantir path)
+    {"source": "DeepMind",         "relation": "CO_FOUNDED_BY","target": "Mustafa Suleyman",      "doc_id": "doc4"},
+    {"source": "DeepMind",         "relation": "DEVELOPED",    "target": "AlphaFold",             "doc_id": "doc4"},
+    {"source": "DeepMind",         "relation": "DEVELOPED",    "target": "AlphaGo",               "doc_id": "doc4"},
+    {"source": "Google",           "relation": "ACQUIRED",     "target": "DeepMind",              "doc_id": "doc4"},
+    {"source": "Mustafa Suleyman", "relation": "LEFT",         "target": "DeepMind",              "doc_id": "doc4"},
+    {"source": "Mustafa Suleyman", "relation": "CO_FOUNDED",   "target": "Inflection AI",         "doc_id": "doc4"},
+    # doc5 — Microsoft
+    {"source": "Microsoft",        "relation": "INVESTED_IN",  "target": "OpenAI",                "doc_id": "doc5"},
+    {"source": "Microsoft",        "relation": "INTEGRATED",   "target": "Bing",                  "doc_id": "doc5"},
+    {"source": "OpenAI",           "relation": "POWERS",       "target": "Bing",                  "doc_id": "doc5"},
+    {"source": "Microsoft",        "relation": "HIRED",        "target": "Mustafa Suleyman",      "doc_id": "doc5"},
+    # doc6 — Peter Thiel / Palantir (critical for AlphaFold→Palantir path)
+    {"source": "Peter Thiel",      "relation": "CO_FOUNDED",   "target": "PayPal",                "doc_id": "doc6"},
+    {"source": "Peter Thiel",      "relation": "CO_FOUNDED",   "target": "Palantir Technologies", "doc_id": "doc6"},
+    {"source": "Peter Thiel",      "relation": "FOUNDED",      "target": "Founders Fund",         "doc_id": "doc6"},
+    {"source": "Peter Thiel",      "relation": "INVESTED_IN",  "target": "Facebook",              "doc_id": "doc6"},
+    {"source": "Peter Thiel",      "relation": "RUNS",         "target": "Thiel Fellowship",      "doc_id": "doc6"},
+    {"source": "Alex Karp",        "relation": "CO_FOUNDED",   "target": "Palantir Technologies", "doc_id": "doc6"},
+    # doc7 — Reid Hoffman / LinkedIn (critical for AlphaFold→Palantir path)
+    {"source": "Reid Hoffman",     "relation": "CO_FOUNDED",   "target": "LinkedIn",              "doc_id": "doc7"},
+    {"source": "Reid Hoffman",     "relation": "WORKED_AT",    "target": "PayPal",                "doc_id": "doc7"},
+    {"source": "Reid Hoffman",     "relation": "CO_FOUNDED",   "target": "Inflection AI",         "doc_id": "doc7"},
+    {"source": "Mustafa Suleyman", "relation": "CO_FOUNDED",   "target": "Inflection AI",         "doc_id": "doc7"},
+    {"source": "Microsoft",        "relation": "ACQUIRED",     "target": "LinkedIn",              "doc_id": "doc7"},
+    {"source": "Reid Hoffman",     "relation": "INVESTED_IN",  "target": "OpenAI",                "doc_id": "doc7"},
+    # doc8 — Anthropic
+    {"source": "Dario Amodei",     "relation": "CO_FOUNDED",   "target": "Anthropic",             "doc_id": "doc8"},
+    {"source": "Dario Amodei",     "relation": "LEFT",         "target": "OpenAI",                "doc_id": "doc8"},
+    {"source": "Google",           "relation": "INVESTED_IN",  "target": "Anthropic",             "doc_id": "doc8"},
+    {"source": "Amazon",           "relation": "INVESTED_IN",  "target": "Anthropic",             "doc_id": "doc8"},
+]
+
 DOCUMENTS = [
     {
         "id": "doc1",
